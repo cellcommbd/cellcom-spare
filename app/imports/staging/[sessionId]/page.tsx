@@ -9,8 +9,10 @@ import {
   classifySession,
   reclassifyRow,
   skipRow,
-  useOldPrice,
+  useOldPrice as applyOldPrice,
+  useOldPriceForRows,
   acceptNewPrice,
+  acceptNewPriceForRows,
   keepOldSku,
   renameOldItem,
   treatReturnAsPurchase,
@@ -32,6 +34,7 @@ import {
   Check,
 } from 'lucide-react'
 import { buildSummaryFromStaging, copyTextToClipboard } from '@/lib/copy-summary'
+import { supabase } from '@/lib/supabase'
 
 type Filter = 'all' | 'ready' | 'review' | 'unresolved'
 
@@ -72,8 +75,8 @@ export default function SessionDetailPage() {
 
   const sessionId = params.sessionId as string
   const partyId = search.get('party')
-  const invoiceNo = search.get('invoice') || ''
-  const purchaseDate = search.get('date') || ''
+  const invoiceNoFromUrl = search.get('invoice') || ''
+  const purchaseDateFromUrl = search.get('date') || ''
   const freightFromUrl = search.get('freight') || '0'
   const cash = search.get('cash') || '0'
 
@@ -85,9 +88,17 @@ export default function SessionDetailPage() {
   const [filter, setFilter] = useState<Filter>('all')
   const [freightInput, setFreightInput] = useState(freightFromUrl)
   const [freightMode, setFreightMode] = useState<'amount' | 'percent'>('amount')
+  const [invoiceInput, setInvoiceInput] = useState(invoiceNoFromUrl)
+  const [purchaseDateInput, setPurchaseDateInput] = useState(purchaseDateFromUrl)
   const [editingRow, setEditingRow] = useState<StagingRow | null>(null)
   const [busyRowId, setBusyRowId] = useState<number | null>(null)
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle')
+  const [selectedPriceRows, setSelectedPriceRows] = useState<Set<number>>(new Set())
+  const [bulkPriceBusy, setBulkPriceBusy] = useState(false)
+  const [suppliers, setSuppliers] = useState<{ party_id: number; party_name: string }[]>([])
+  const [selectedPartyId, setSelectedPartyId] = useState<number | null>(
+    partyId ? Number(partyId) : null
+  )
 
   async function handleCopySummary() {
     const text = buildSummaryFromStaging(rows)
@@ -112,6 +123,15 @@ export default function SessionDetailPage() {
   useEffect(() => {
     load()
   }, [load])
+
+  useEffect(() => {
+    supabase
+      .from('parties')
+      .select('party_id, party_name')
+      .eq('party_type', 'Supplier')
+      .order('party_name')
+      .then(({ data }) => setSuppliers((data as { party_id: number; party_name: string }[]) || []))
+  }, [])
 
   async function handleReclassify() {
     setClassifying(true)
@@ -158,11 +178,37 @@ export default function SessionDetailPage() {
   }
 
   async function handleUseOldPrice(stagingId: number) {
-    await runRowAction(stagingId, () => useOldPrice(stagingId))
+    await runRowAction(stagingId, () => applyOldPrice(stagingId))
   }
 
   async function handleUseNewPrice(stagingId: number) {
     await runRowAction(stagingId, () => acceptNewPrice(stagingId))
+  }
+
+  function toggleSelectedPriceRow(stagingId: number) {
+    setSelectedPriceRows((prev) => {
+      const next = new Set(prev)
+      if (next.has(stagingId)) next.delete(stagingId)
+      else next.add(stagingId)
+      return next
+    })
+  }
+
+  async function handleBulkPriceChoice(useOld: boolean) {
+    if (selectedPriceRows.size === 0) return
+    setBulkPriceBusy(true)
+    setError('')
+    try {
+      const selectedIds = [...selectedPriceRows]
+      if (useOld) await useOldPriceForRows(selectedIds)
+      else await acceptNewPriceForRows(selectedIds)
+      setSelectedPriceRows(new Set())
+      await load()
+    } catch (e: any) {
+      setError(e.message || 'Bulk price update failed')
+    } finally {
+      setBulkPriceBusy(false)
+    }
   }
 
   async function handleKeepOldSku(stagingId: number) {
@@ -197,8 +243,8 @@ export default function SessionDetailPage() {
       : parseFloat(freightInput) || 0
 
   async function handlePromote() {
-    if (!partyId) {
-      setError('No supplier chosen. Return to purchases and import again.')
+    if (!selectedPartyId) {
+      setError('Please select a supplier before promoting.')
       return
     }
     setPromoting(true)
@@ -206,9 +252,9 @@ export default function SessionDetailPage() {
     try {
       await promoteSession(
         sessionId,
-        Number(partyId),
-        invoiceNo,
-        purchaseDate,
+        selectedPartyId,
+        invoiceInput.trim(),
+        purchaseDateInput,
         computedFreight,
         Number(cash) || 0
       )
@@ -265,9 +311,13 @@ export default function SessionDetailPage() {
           </h1>
           <div className="text-xs text-slate-500 mt-1 flex items-center gap-3 flex-wrap">
             <span>{rows.length} rows</span>
-            {invoiceNo && <span>Invoice: {invoiceNo}</span>}
-            {purchaseDate && <span>Date: {purchaseDate}</span>}
-            {partyId && <span>Supplier: #{partyId}</span>}
+            {invoiceInput && <span>Invoice: {invoiceInput}</span>}
+            {purchaseDateInput && <span>Date: {purchaseDateInput}</span>}
+            {selectedPartyId && (
+              <span>
+                Supplier: {suppliers.find((s) => s.party_id === selectedPartyId)?.party_name || `#${selectedPartyId}`}
+              </span>
+            )}
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -311,6 +361,25 @@ export default function SessionDetailPage() {
       {rows.length > 0 && (
         <div className="mb-4 p-3 bg-slate-50 border border-slate-200 rounded-lg">
           <div className="flex items-center gap-3 flex-wrap mb-2">
+            <label className="flex items-center gap-1 text-xs font-medium text-slate-700">
+              Invoice
+              <input
+                type="text"
+                value={invoiceInput}
+                onChange={(e) => setInvoiceInput(e.target.value)}
+                className="h-7 w-32 px-2 text-sm border border-slate-300 rounded bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                placeholder="Invoice no."
+              />
+            </label>
+            <label className="flex items-center gap-1 text-xs font-medium text-slate-700">
+              Date
+              <input
+                type="date"
+                value={purchaseDateInput}
+                onChange={(e) => setPurchaseDateInput(e.target.value)}
+                className="h-7 px-2 text-sm border border-slate-300 rounded bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </label>
             <label className="text-xs font-medium text-slate-700">Freight:</label>
             <div className="flex items-center gap-1">
               <button
@@ -408,6 +477,37 @@ export default function SessionDetailPage() {
         />
       </div>
 
+      {rows.some((r) => r.resolved_action === 'price_mismatch') && (
+        <div className="mb-3 flex items-center gap-2 flex-wrap rounded border border-amber-200 bg-amber-50 px-3 py-2">
+          <span className="text-xs font-medium text-amber-900">
+            Price mismatches selected: {selectedPriceRows.size}
+          </span>
+          <button
+            onClick={() => handleBulkPriceChoice(true)}
+            disabled={bulkPriceBusy || selectedPriceRows.size === 0}
+            className="h-7 px-2.5 text-xs font-medium text-amber-900 border border-amber-300 rounded bg-white hover:bg-amber-100 disabled:opacity-50"
+          >
+            Use old CP for selected
+          </button>
+          <button
+            onClick={() => handleBulkPriceChoice(false)}
+            disabled={bulkPriceBusy || selectedPriceRows.size === 0}
+            className="h-7 px-2.5 text-xs font-medium text-amber-900 border border-amber-300 rounded bg-white hover:bg-amber-100 disabled:opacity-50"
+          >
+            Use new CP for selected
+          </button>
+          {selectedPriceRows.size > 0 && (
+            <button
+              onClick={() => setSelectedPriceRows(new Set())}
+              disabled={bulkPriceBusy}
+              className="h-7 px-2 text-xs text-slate-600 hover:text-slate-900 disabled:opacity-50"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+      )}
+
       {loading && (
         <div className="text-center py-8 text-sm text-slate-500">Loading rows…</div>
       )}
@@ -417,6 +517,21 @@ export default function SessionDetailPage() {
           <table className="w-full text-xs">
             <thead className="bg-slate-100 sticky top-0 z-10">
               <tr>
+                <th className="w-8 px-2 py-2 text-center">
+                  <input
+                    type="checkbox"
+                    aria-label="Select all price mismatches"
+                    checked={(() => {
+                      const mismatches = rows.filter((r) => r.resolved_action === 'price_mismatch')
+                      return mismatches.length > 0 && mismatches.every((r) => selectedPriceRows.has(r.staging_id))
+                    })()}
+                    onChange={(e) => {
+                      const mismatches = rows.filter((r) => r.resolved_action === 'price_mismatch')
+                      setSelectedPriceRows(e.target.checked ? new Set(mismatches.map((r) => r.staging_id)) : new Set())
+                    }}
+                    className="h-3.5 w-3.5"
+                  />
+                </th>
                 <th className="px-2 py-2 text-left">#</th>
                 <th className="px-2 py-2 text-left">Raw</th>
                 <th className="px-2 py-2 text-left">SKU</th>
@@ -437,6 +552,18 @@ export default function SessionDetailPage() {
                       r.resolved_action ? ACTION_COLOR[r.resolved_action] : 'bg-slate-50'
                     }`}
                   >
+                    <td className="px-2 py-1.5 text-center align-top">
+                      {r.resolved_action === 'price_mismatch' && (
+                        <input
+                          type="checkbox"
+                          aria-label={`Select price mismatch row ${r.row_num ?? r.staging_id}`}
+                          checked={selectedPriceRows.has(r.staging_id)}
+                          onChange={() => toggleSelectedPriceRow(r.staging_id)}
+                          disabled={bulkPriceBusy}
+                          className="h-3.5 w-3.5"
+                        />
+                      )}
+                    </td>
                     <td className="px-2 py-1.5 text-slate-500 align-top tabular-nums">
                       {r.row_num ?? '—'}
                     </td>
@@ -570,7 +697,24 @@ export default function SessionDetailPage() {
             </>
           )}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap justify-end">
+          {!selectedPartyId && (
+            <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
+              Supplier
+              <select
+                value=""
+                onChange={(e) => setSelectedPartyId(Number(e.target.value))}
+                className="h-9 min-w-48 rounded-lg border border-red-300 bg-white px-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-red-400"
+              >
+                <option value="">Select supplier…</option>
+                {suppliers.map((supplier) => (
+                  <option key={supplier.party_id} value={supplier.party_id}>
+                    {supplier.party_name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <button
             onClick={() => router.push('/purchases')}
             className="h-9 px-4 text-sm text-slate-700 border border-slate-300 rounded-lg hover:bg-white"

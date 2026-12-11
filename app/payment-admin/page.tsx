@@ -51,6 +51,12 @@ const tools = [
         tone: 'bg-violet-50 border-violet-200 text-violet-900',
       },
       {
+        href: '/payment-admin/balance-correction',
+        title: 'Manual Balance Correction',
+        summary: 'Investigate a customer, set a verified target balance and keep adjustment history.',
+        tone: 'bg-rose-50 border-rose-200 text-rose-900',
+      },
+      {
         href: '/admin/balance-check',
         title: 'Balance Check',
         summary: 'Compare stored and calculated customer balances and investigate discrepancies.',

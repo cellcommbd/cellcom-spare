@@ -246,13 +246,27 @@ export async function recomputePartyBalance(
     0
   )
 
-  const correct = computeExpectedCustomerBalance({
+  const { data: adjustmentRows, error: adjustmentError } = await supabase
+    .from('party_balance_adjustments')
+    .select('adjustment_amount')
+    .eq('party_id', partyId)
+
+  if (adjustmentError) {
+    throw new Error(`Could not read saved balance adjustments: ${adjustmentError.message}`)
+  }
+
+  const savedAdjustments = (adjustmentRows || []).reduce(
+    (sum: number, row: any) => sum + money(row.adjustment_amount),
+    0
+  )
+
+  const correct = roundMoney(computeExpectedCustomerBalance({
     sales: sales || [],
     returns: returns || [],
     unallocatedAdvances,
     partyName: party.party_name,
     partyId,
-  })
+  }) + savedAdjustments)
 
   const { error: updateError } = await supabase
     .from('parties')

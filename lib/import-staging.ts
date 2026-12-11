@@ -353,6 +353,60 @@ export async function useOldPrice(stagingId: number): Promise<void> {
   await reclassifyRow(stagingId)
 }
 
+export async function useOldPriceForRows(stagingIds: number[]): Promise<void> {
+  if (stagingIds.length === 0) return
+
+  const chunkSize = 200
+  for (let start = 0; start < stagingIds.length; start += chunkSize) {
+    const chunk = stagingIds.slice(start, start + chunkSize)
+    const { data: stagingRows, error: stagingError } = await supabase
+      .from('import_staging')
+      .select('staging_id, matched_item_id')
+      .in('staging_id', chunk)
+    if (stagingError) throw new Error('Row load failed: ' + stagingError.message)
+
+    const rows = (stagingRows || []) as { staging_id: number; matched_item_id: number | null }[]
+    const itemIds = [...new Set(rows.map((r) => r.matched_item_id).filter((id): id is number => id != null))]
+    if (itemIds.length === 0) throw new Error('No matched item')
+
+    const { data: itemRows, error: itemError } = await supabase
+      .from('items')
+      .select('item_id, cost_price')
+      .in('item_id', itemIds)
+    if (itemError) throw new Error('Old cost load failed: ' + itemError.message)
+
+    const costByItem = new Map(
+      ((itemRows || []) as { item_id: number; cost_price: number | null }[]).map((item) => [item.item_id, item.cost_price])
+    )
+
+    await Promise.all(rows.map(async (row) => {
+      if (row.matched_item_id == null) throw new Error('No matched item')
+      const oldCost = costByItem.get(row.matched_item_id)
+      if (oldCost == null) throw new Error('Old cost not available')
+
+      const { error: updateError } = await supabase
+        .from('import_staging')
+        .update({ rate: oldCost, resolved_action: 'match', conflict_reason: null })
+        .eq('staging_id', row.staging_id)
+      if (updateError) throw new Error('Update failed: ' + updateError.message)
+    }))
+  }
+}
+
+export async function acceptNewPriceForRows(stagingIds: number[]): Promise<void> {
+  if (stagingIds.length === 0) return
+
+  const chunkSize = 200
+  for (let start = 0; start < stagingIds.length; start += chunkSize) {
+    const chunk = stagingIds.slice(start, start + chunkSize)
+    const { error } = await supabase
+      .from('import_staging')
+      .update({ resolved_action: 'match', conflict_reason: null })
+      .in('staging_id', chunk)
+    if (error) throw new Error('Bulk new-price update failed: ' + error.message)
+  }
+}
+
 export async function acceptNewPrice(stagingId: number): Promise<void> {
   const { data, error } = await supabase
     .from('import_staging')
