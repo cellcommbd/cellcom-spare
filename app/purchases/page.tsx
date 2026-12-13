@@ -1112,6 +1112,67 @@ export default function PurchaseEntryPage() {
               {message}
             </div>
           )}
+
+          {/* MOBILE RECENT PURCHASES */}
+          <div className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
+            <div className="px-4 py-3 bg-slate-50 border-b border-slate-200">
+              <span className="text-sm font-semibold text-slate-700">
+                Recent Purchases ({recentPurchases.length})
+              </span>
+            </div>
+
+            <div className="divide-y divide-slate-100">
+              {recentPurchases.length === 0 ? (
+                <div className="px-4 py-6 text-center text-sm text-slate-400">
+                  No purchases yet.
+                </div>
+              ) : (
+                recentPurchases.map((p) => (
+                  <div key={p.purchase_id} className="p-4 space-y-2">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="font-semibold text-slate-800 break-words">
+                          #{p.purchase_id} · {supplierName(p.party_id)}
+                        </div>
+                        <div className="text-xs text-slate-500 mt-1">
+                          {p.purchase_date}
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="font-bold text-slate-900">
+                          ₹ {Number(p.total_amount).toFixed(2)}
+                        </div>
+                        <div className="text-xs text-slate-500">
+                          {recentLineCounts[p.purchase_id] ?? 0} lines
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="text-sm text-slate-600 break-words">
+                      Invoice: {p.invoice_no || '—'}
+                    </div>
+
+                    <div className="flex items-center gap-5 pt-2 border-t border-slate-100">
+                      <Link
+                        href={`/purchases/${p.purchase_id}/edit`}
+                        className="inline-flex items-center gap-1 text-sm font-medium text-blue-600"
+                      >
+                        <Pencil className="w-4 h-4" />
+                        Edit
+                      </Link>
+                      <button
+                        onClick={() => setConfirmDelete(p)}
+                        className="inline-flex items-center gap-1 text-sm font-medium text-red-600"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
         </div>
 
         {/* DESKTOP VIEW */}
