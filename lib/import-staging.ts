@@ -594,6 +594,11 @@ export async function discardSession(sessionId: string): Promise<void> {
   if (error) throw new Error('Could not discard session: ' + error.message)
 }
 
+function partCodeForDatabase(partCode: string | null): string | null {
+  if (!partCode) return null
+  return partCode.replace(/^(ONOFFSWITCH|ONOFF|MIC)-\d{1,2}PIN$/i, '$1')
+}
+
 export async function promoteSession(
   sessionId: string,
   partyId: number,
@@ -620,7 +625,7 @@ export async function promoteSession(
       sku: r.generated_sku,
       brand_code: r.brand_code,
       model_name: r.model_name,
-      part_code: r.part_code,
+      part_code: partCodeForDatabase(r.part_code),
       network: r.network,
       flag: r.flag,
       year: r.year,

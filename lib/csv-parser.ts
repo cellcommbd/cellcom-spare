@@ -4,7 +4,7 @@
 //
 // This file is the result of the parser fix campaign that resolved:
 //   - silent wrong SKUs (contract assertion now blocks non-canonical output)
-//   - PIN-in-part folding (ONOFFSWITCH-4PIN, MIC-5PIN)
+//   - PIN variants in SKU size segments (ONOFFSWITCH-4PIN, MIC-5PIN)
 //   - partial-merge asymmetry (parts/brands/flags fall back to hardcoded maps)
 //   - model-token noise (NOISE_TOKENS drops English filler)
 //   - bracket notation ([SUB], [NEW]) normalization
@@ -1292,7 +1292,9 @@ export function parseCSV(
         if (flag === 'FLEX') flag = null
       }
 
-      // PIN-in-part fold
+      // Keep pin counts in the SKU's size segment, not in partCode.
+      // part_types.part_code is constrained to an alphanumeric code, while
+      // the generated SKU can still distinguish pin variants with a dash.
       const PIN_CAPABLE_PARTS = new Set(['ONOFFSWITCH', 'ONOFF', 'MIC'])
       if (partCode) {
         const basePartMatch = partCode.toUpperCase().match(/^(\d{1,2}PIN)[-\s]+(.+)$/)
@@ -1301,17 +1303,14 @@ export function parseCSV(
           const pinMatch = rawDescription.toUpperCase().match(/\b(\d{1,2})\s*[-\s]?\s*PIN\b/)
           if (pinMatch) {
             const pinSuffix = `${pinMatch[1]}PIN`
-            partCode = partCode.replace(/-\d+PIN$/i, '')
-            if (!partCode.toUpperCase().endsWith(`-${pinSuffix}`)) {
-              partCode = `${partCode}-${pinSuffix}`
-            }
             const norm = (s: string) => s.toUpperCase().replace(/\s+/g, '')
             const stripPin = (v: string | null): string | null => {
               if (!v) return v
               const kept = v.split('-').filter((p) => norm(p) !== pinSuffix)
               return kept.length > 0 ? kept.join('-') : null
             }
-            size = stripPin(size)
+            const otherSize = stripPin(size)
+            size = [pinSuffix, otherSize].filter(Boolean).join('-') || null
             variant = stripPin(variant)
           }
         }
